@@ -66,8 +66,14 @@ export async function authCliRoutes(app: FastifyInstance): Promise<void> {
   <script
     async
     crossorigin="anonymous"
+    src="https://${frontendApi}/npm/@clerk/ui@1/dist/ui.browser.js"
+    type="text/javascript"
+  ></script>
+  <script
+    async
+    crossorigin="anonymous"
     data-clerk-publishable-key="${env.CLERK_PUBLISHABLE_KEY}"
-    src="https://${frontendApi}/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+    src="https://${frontendApi}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"
     type="text/javascript"
   ></script>
   <script>
@@ -82,7 +88,11 @@ export async function authCliRoutes(app: FastifyInstance): Promise<void> {
     window.addEventListener('load', async () => {
       const status = document.getElementById('status');
       try {
-        await window.Clerk.load();
+        await window.Clerk.load(
+          window.__internal_ClerkUICtor
+            ? { ui: { ClerkUI: window.__internal_ClerkUICtor } }
+            : undefined
+        );
         if (window.Clerk.session) {
           status.textContent = 'Connecté, redirection vers Loom CLI...';
           const token = await getCliToken(window.Clerk.session);
