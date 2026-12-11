@@ -85,14 +85,40 @@ export function parseLrc(lrcContent: string): {
   }
 
   for (let i = 0; i < parsed.length; i++) {
+    const line = parsed[i];
     const next = parsed[i + 1];
-    if (!parsed[i].endMs) {
-      parsed[i].endMs = next ? next.startMs : parsed[i].startMs + 4000;
+    if (!line.endMs) {
+      line.endMs = next ? next.startMs : line.startMs + 4000;
+    }
+
+    if (!line.words || line.words.length === 0) {
+      const tokens = line.text.split(/\s+/).filter(Boolean);
+      if (tokens.length > 0) {
+        const lineDur = Math.max(200, Math.min(line.endMs - line.startMs, 12_000));
+        const totalChars = tokens.reduce((sum, t) => sum + Math.max(1, t.length), 0);
+        let cursor = line.startMs;
+
+        line.words = tokens.map((token, idx) => {
+          const share = Math.max(1, token.length) / totalChars;
+          const wStart = Math.round(cursor);
+          const wEnd =
+            idx === tokens.length - 1
+              ? line.startMs + lineDur
+              : Math.round(cursor + share * lineDur);
+          cursor += share * lineDur;
+          return {
+            text: token,
+            startMs: wStart,
+            endMs: Math.max(wStart + 1, wEnd),
+            syllables: splitWordToSyllables(token, wStart, Math.max(wStart + 1, wEnd)),
+          };
+        });
+      }
     }
   }
 
   return {
-    syncType: hasWordTags ? 'syllable' : 'line',
+    syncType: parsed.length > 0 ? 'syllable' : 'line',
     lines: parsed,
   };
 }
