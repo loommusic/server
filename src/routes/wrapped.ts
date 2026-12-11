@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, lte } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAuth } from '../auth/clerk.js';
+import { requireAuth } from '../auth/auth.js';
 import { getCachedJson, setCachedJson } from '../cache/redis.js';
 import { db } from '../db/index.js';
 import { likes, listeningHistory, tracks, users } from '../db/schema.js';

@@ -1,6 +1,6 @@
 import { and, desc, eq, ilike, or } from 'drizzle-orm';
 import { z } from 'zod';
-import { clerkClient, requireAuth } from '../auth/clerk.js';
+import { requireAuth } from '../auth/auth.js';
 import { db } from '../db/index.js';
 import { playlists, users } from '../db/schema.js';
 const updateMeSchema = z.object({
@@ -25,6 +25,9 @@ export async function userRoutes(app) {
     app.get('/me', { preHandler: [requireAuth] }, async (request, reply) => {
         const user = await db.query.users.findFirst({
             where: eq(users.id, request.authUser.id),
+            columns: {
+                passwordHash: false,
+            },
         });
         if (!user)
             return reply.status(404).send({ error: 'User not found' });
@@ -48,9 +51,6 @@ export async function userRoutes(app) {
             if (taken) {
                 return reply.status(409).send({ error: 'Username already taken' });
             }
-            await clerkClient.users
-                .updateUser(current.clerkId, { username: data.username.toLowerCase() })
-                .catch(() => { });
         }
         const [updated] = await db
             .update(users)
@@ -70,7 +70,10 @@ export async function userRoutes(app) {
         })
             .where(eq(users.id, current.id))
             .returning();
-        return reply.send({ user: updated });
+        if (!updated)
+            return reply.status(404).send({ error: 'User not found' });
+        const { passwordHash: _passwordHash, ...safeUser } = updated;
+        return reply.send({ user: safeUser });
     });
     app.post('/me/avatar', { preHandler: [requireAuth] }, async (request, reply) => {
         const file = await request.file();
@@ -81,21 +84,20 @@ export async function userRoutes(app) {
             return reply.status(400).send({ error: 'Invalid image type (allowed: jpeg, png, webp)' });
         }
         const buffer = await file.toBuffer();
-        const blob = new Blob([new Uint8Array(buffer)], { type: file.mimetype || 'image/png' });
-        const clerkUser = await clerkClient.users.updateUserProfileImage(request.authUser.clerkId, {
-            file: blob,
-        });
+        if (buffer.length > 2 * 1024 * 1024) {
+            return reply.status(400).send({ error: 'Avatar too large (max 2 MB)' });
+        }
+        const dataUrl = `data:${file.mimetype};base64,${buffer.toString('base64')}`;
         const [updated] = await db
             .update(users)
-            .set({ avatarUrl: clerkUser.imageUrl, updatedAt: new Date() })
+            .set({ avatarUrl: dataUrl, updatedAt: new Date() })
             .where(eq(users.id, request.authUser.id))
             .returning();
-        return reply.send({ avatarUrl: updated?.avatarUrl ?? clerkUser.imageUrl });
+        return reply.send({ avatarUrl: updated?.avatarUrl ?? dataUrl });
     });
     app.delete('/me', { preHandler: [requireAuth] }, async (request, reply) => {
-        const { id, clerkId } = request.authUser;
+        const { id } = request.authUser;
         await db.delete(users).where(eq(users.id, id));
-        await clerkClient.users.deleteUser(clerkId).catch(() => { });
         return reply.send({ deleted: true });
     });
     app.get('/users/search', { preHandler: [requireAuth] }, async (request, reply) => {

@@ -1,9 +1,10 @@
 import { boolean, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, } from 'drizzle-orm/pg-core';
 export const users = pgTable('users', {
     id: uuid('id').defaultRandom().primaryKey(),
-    clerkId: text('clerk_id').notNull().unique(),
     username: text('username').notNull().unique(),
-    email: text('email'),
+    email: text('email').unique(),
+    passwordHash: text('password_hash'),
+    emailVerified: boolean('email_verified').notNull().default(false),
     phone: text('phone'),
     displayName: text('display_name'),
     avatarUrl: text('avatar_url'),
@@ -140,7 +141,47 @@ export const sessions = pgTable('sessions', {
         .notNull()
         .references(() => users.id, { onDelete: 'cascade' }),
     tokenHash: text('token_hash').notNull().unique(),
+    userAgent: text('user_agent'),
+    ipAddress: text('ip_address'),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const oauthAccounts = pgTable('oauth_accounts', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').$type().notNull(),
+    providerAccountId: text('provider_account_id').notNull(),
+    providerEmail: text('provider_email'),
+    providerUsername: text('provider_username'),
+    avatarUrl: text('avatar_url'),
+    accessToken: text('access_token'),
+    refreshToken: text('refresh_token'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+    uniqueIndex('oauth_accounts_provider_account_idx').on(table.provider, table.providerAccountId),
+]);
+export const oauthStates = pgTable('oauth_states', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    state: text('state').notNull().unique(),
+    provider: text('provider').$type().notNull(),
+    redirectUri: text('redirect_uri'),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const passwordResetTokens = pgTable('password_reset_tokens', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 //# sourceMappingURL=schema.js.map

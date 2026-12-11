@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { requireAuth } from '../auth/clerk.js';
+import { requireAuth } from '../auth/auth.js';
 import { db } from '../db/index.js';
 import { playlistItems, playlists, tracks } from '../db/schema.js';
 function makeSlug(name) {

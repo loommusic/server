@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { requireAuth, verifyClerkJwt } from '../auth/clerk.js';
+import { requireAuth, verifyLoomSession } from '../auth/auth.js';
 const userDevices = new Map();
 function broadcastToUser(userId, payload, excludeDeviceId) {
     const devices = userDevices.get(userId);
@@ -31,7 +31,7 @@ export async function connectRoutes(app) {
         const query = request.query;
         const authHeader = request.headers.authorization;
         const token = query.token ?? (authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : '');
-        const user = token ? await verifyClerkJwt(token).catch(() => null) : null;
+        const user = token ? await verifyLoomSession(token).catch(() => null) : null;
         if (!user) {
             socket.close(4001, 'Unauthorized');
             return;

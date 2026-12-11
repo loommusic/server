@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { requireAuth } from '../auth/clerk.js';
+import { requireAuth } from '../auth/auth.js';
 import { db } from '../db/index.js';
 import { tracks } from '../db/schema.js';
 import { getRadioForTrack, resolveBestTrackStream } from '../services/sourceManager.js';

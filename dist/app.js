@@ -6,7 +6,7 @@ import Fastify from 'fastify';
 import { checkRedisHealth, redis } from './cache/redis.js';
 import { env } from './config/env.js';
 import { checkPostgresHealth } from './db/index.js';
-import { authCliRoutes } from './routes/authCli.js';
+import { authRoutes } from './routes/auth.js';
 import { connectRoutes } from './routes/connect.js';
 import { importerRoutes } from './routes/importer.js';
 import { libraryRoutes } from './routes/library.js';
@@ -15,7 +15,6 @@ import { playlistRoutes } from './routes/playlists.js';
 import { searchRoutes } from './routes/search.js';
 import { trackRoutes } from './routes/tracks.js';
 import { userRoutes } from './routes/users.js';
-import { webhookRoutes } from './routes/webhooks.js';
 import { wrappedRoutes } from './routes/wrapped.js';
 export async function buildApp() {
     const app = Fastify({
@@ -56,8 +55,7 @@ export async function buildApp() {
                 clientPlaybackOnly: true,
             });
         });
-        await api.register(authCliRoutes);
-        await api.register(webhookRoutes);
+        await api.register(authRoutes);
         await api.register(userRoutes);
         await api.register(searchRoutes);
         await api.register(trackRoutes);

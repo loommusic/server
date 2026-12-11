@@ -14,12 +14,16 @@ const envSchema = z.object({
     DATABASE_URL: z.string().default('postgres://postgres:postgres@localhost:5432/loom'),
     // URL de connexion au serveur Redis
     REDIS_URL: z.string().default('redis://localhost:6379'),
-    // Clé publique Clerk pour l'authentification client
-    CLERK_PUBLISHABLE_KEY: z.string().default(''),
-    // Clé secrète Clerk pour les appels Backend API et vérification JWT
-    CLERK_SECRET_KEY: z.string().default(''),
-    // Secret Svix pour valider l'authenticité des webhooks Clerk
-    CLERK_WEBHOOK_SECRET: z.string().default(''),
+    // URL publique du backend (ex: https://api.nordicproject.tech/api/v1) pour les callbacks OAuth
+    PUBLIC_API_URL: z.string().default('http://localhost:3000/api/v1'),
+    // Durée de vie des sessions Loom en jours
+    SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+    // OAuth Discord (Discord Developer Portal)
+    DISCORD_CLIENT_ID: z.string().default(''),
+    DISCORD_CLIENT_SECRET: z.string().default(''),
+    // OAuth Google (Google Cloud Console)
+    GOOGLE_CLIENT_ID: z.string().default(''),
+    GOOGLE_CLIENT_SECRET: z.string().default(''),
     // Liste d'instances Piped fallback séparées par des virgules
     PIPED_API_URLS: z
         .string()

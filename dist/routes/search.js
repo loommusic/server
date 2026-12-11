@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { requireAuth } from '../auth/clerk.js';
+import { requireAuth } from '../auth/auth.js';
 import { getSearchSuggestions, searchUnifiedTracks } from '../services/sourceManager.js';
 export async function searchRoutes(app) {
     app.get('/search', { preHandler: [requireAuth] }, async (request, reply) => {

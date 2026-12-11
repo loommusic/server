@@ -1,7 +1,7 @@
 import type { WebSocket } from '@fastify/websocket';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAuth, verifyClerkJwt } from '../auth/clerk.js';
+import { requireAuth, verifyLoomSession } from '../auth/auth.js';
 
 interface ConnectedDevice {
   deviceId: string;
@@ -44,7 +44,7 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
     const authHeader = request.headers.authorization;
     const token = query.token ?? (authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : '');
 
-    const user = token ? await verifyClerkJwt(token).catch(() => null) : null;
+    const user = token ? await verifyLoomSession(token).catch(() => null) : null;
     if (!user) {
       socket.close(4001, 'Unauthorized');
       return;

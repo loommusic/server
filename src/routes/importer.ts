@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAuth } from '../auth/clerk.js';
+import { requireAuth } from '../auth/auth.js';
 import { db } from '../db/index.js';
 import { importJobs, playlists } from '../db/schema.js';
 import {

@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAuth } from '../auth/clerk.js';
+import { requireAuth } from '../auth/auth.js';
 import { redis } from '../cache/redis.js';
 import { db } from '../db/index.js';
 import { lyrics } from '../db/schema.js';

@@ -1,6 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { requireAuth } from '../auth/clerk.js';
+import { requireAuth } from '../auth/auth.js';
 import { redis } from '../cache/redis.js';
 import { db } from '../db/index.js';
 import { likes, listeningHistory, playerStates, tracks } from '../db/schema.js';
