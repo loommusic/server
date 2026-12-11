@@ -111,8 +111,12 @@ export async function requireAuth(request, reply) {
         }
         request.authUser = user;
     }
-    catch {
-        return reply.status(401).send({ error: 'Unauthorized' });
+    catch (err) {
+        request.log.error({ err }, 'requireAuth failed');
+        return reply.status(401).send({
+            error: 'Unauthorized',
+            detail: err instanceof Error ? err.message : String(err),
+        });
     }
 }
 //# sourceMappingURL=clerk.js.map
