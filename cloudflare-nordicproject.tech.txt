@@ -1,0 +1,18 @@
+;; Cloudflare DNS Zone Export/Import (BIND format) - nordicproject.tech
+;; Contient uniquement les records hors Tunnel (Clerk Custom Domain).
+;; Les routes Tunnel (api, loom, etc.) sont à créer manuellement dans Cloudflare Zero Trust -> Tunnels -> Public Hostnames.
+;;
+;; IMPORTANT:
+;; 1. Remplace les cibles ci-dessous par celles fournies dans Clerk Dashboard -> Configure -> Domains.
+;; 2. Dans Cloudflare Dashboard -> DNS -> Records -> Import and Export -> Import.
+;; 3. Vérifie que tous ces records Clerk ont Proxy OFF (DNS Only / nuage gris).
+
+$ORIGIN nordicproject.tech.
+$TTL 1
+
+;; --- Clerk Custom Domain (Proxy OFF / DNS Only obligatoire) ---
+clerk.nordicproject.tech.              1 IN CNAME frontend-api.clerk.services.
+accounts.nordicproject.tech.           1 IN CNAME accounts.clerk.services.
+clkmail.nordicproject.tech.            1 IN CNAME mail.clerk.services.
+clk._domainkey.nordicproject.tech.     1 IN CNAME dkim1.clerk.services.
+clk2._domainkey.nordicproject.tech.    1 IN CNAME dkim2.clerk.services.

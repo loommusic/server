@@ -1,0 +1,146 @@
+import { boolean, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, } from 'drizzle-orm/pg-core';
+export const users = pgTable('users', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    clerkId: text('clerk_id').notNull().unique(),
+    username: text('username').notNull().unique(),
+    email: text('email'),
+    phone: text('phone'),
+    displayName: text('display_name'),
+    avatarUrl: text('avatar_url'),
+    bio: text('bio'),
+    isPublic: boolean('is_public').notNull().default(true),
+    preferences: jsonb('preferences')
+        .$type()
+        .notNull()
+        .default({ language: 'fr', audioQuality: 'high' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const tracks = pgTable('tracks', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    title: text('title').notNull(),
+    artists: jsonb('artists').$type().notNull().default([]),
+    album: text('album'),
+    durationMs: integer('duration_ms').notNull().default(0),
+    coverUrl: text('cover_url'),
+    genres: jsonb('genres').$type().notNull().default([]),
+    isrc: text('isrc'),
+    sourceMappings: jsonb('source_mappings').$type().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const lyrics = pgTable('lyrics', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    trackId: uuid('track_id')
+        .notNull()
+        .unique()
+        .references(() => tracks.id, { onDelete: 'cascade' }),
+    plainText: text('plain_text'),
+    syncedLines: jsonb('synced_lines').$type().notNull().default([]),
+    syncType: text('sync_type').$type().notNull().default('none'),
+    source: text('source'),
+    offsetMs: integer('offset_ms').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const playlists = pgTable('playlists', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    coverUrl: text('cover_url'),
+    isPublic: boolean('is_public').notNull().default(true),
+    shareSlug: text('share_slug').notNull().unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const playlistItems = pgTable('playlist_items', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    playlistId: uuid('playlist_id')
+        .notNull()
+        .references(() => playlists.id, { onDelete: 'cascade' }),
+    trackId: uuid('track_id')
+        .notNull()
+        .references(() => tracks.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    addedBy: uuid('added_by').references(() => users.id, { onDelete: 'set null' }),
+    addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const likes = pgTable('likes', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+    targetType: text('target_type').$type().notNull(),
+    targetId: text('target_id').notNull(),
+    metadata: jsonb('metadata').$type().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+    uniqueIndex('likes_user_target_idx').on(table.userId, table.targetType, table.targetId),
+]);
+export const listeningHistory = pgTable('listening_history', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+    trackId: uuid('track_id')
+        .notNull()
+        .references(() => tracks.id, { onDelete: 'cascade' }),
+    playedMs: integer('played_ms').notNull().default(0),
+    trackDurationMs: integer('track_duration_ms').notNull().default(0),
+    skipped: boolean('skipped').notNull().default(false),
+    genres: jsonb('genres').$type().notNull().default([]),
+    artists: jsonb('artists').$type().notNull().default([]),
+    deviceType: text('device_type').default('unknown'),
+    contextType: text('context_type'),
+    contextId: text('context_id'),
+    listenedAt: timestamp('listened_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const playerStates = pgTable('player_states', {
+    userId: uuid('user_id')
+        .primaryKey()
+        .references(() => users.id, { onDelete: 'cascade' }),
+    activeDeviceId: text('active_device_id'),
+    currentTrackId: uuid('current_track_id'),
+    positionMs: integer('position_ms').notNull().default(0),
+    isPlaying: boolean('is_playing').notNull().default(false),
+    volume: integer('volume').notNull().default(100),
+    shuffle: boolean('shuffle').notNull().default(false),
+    repeatMode: text('repeat_mode').$type().notNull().default('off'),
+    queue: jsonb('queue').$type().notNull().default([]),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const importJobs = pgTable('import_jobs', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+    platform: text('platform')
+        .$type()
+        .notNull(),
+    sourceUrl: text('source_url').notNull(),
+    targetPlaylistId: uuid('target_playlist_id').references(() => playlists.id, {
+        onDelete: 'set null',
+    }),
+    status: text('status')
+        .$type()
+        .notNull()
+        .default('pending'),
+    totalTracks: integer('total_tracks').notNull().default(0),
+    matchedTracks: integer('matched_tracks').notNull().default(0),
+    failedTracks: jsonb('failed_tracks').$type().notNull().default([]),
+    error: text('error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const sessions = pgTable('sessions', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+//# sourceMappingURL=schema.js.map

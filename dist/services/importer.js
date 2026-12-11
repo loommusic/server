@@ -1,0 +1,150 @@
+import { eq } from 'drizzle-orm';
+import { db } from '../db/index.js';
+import { importJobs, playlistItems } from '../db/schema.js';
+import { searchUnifiedTracks } from './sourceManager.js';
+const ALLOWED_HOSTS = {
+    spotify: ['open.spotify.com'],
+    deezer: ['www.deezer.com', 'deezer.com', 'api.deezer.com'],
+    youtube: ['www.youtube.com', 'youtube.com', 'music.youtube.com', 'youtu.be'],
+    soundcloud: ['soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com'],
+    apple_music: ['music.apple.com'],
+};
+export function detectPlatform(rawUrl) {
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    }
+    catch {
+        return null;
+    }
+    if (parsed.protocol !== 'https:')
+        return null;
+    const host = parsed.hostname.toLowerCase();
+    for (const [platform, hosts] of Object.entries(ALLOWED_HOSTS)) {
+        if (hosts.includes(host))
+            return platform;
+    }
+    return null;
+}
+async function fetchDeezerPlaylist(url) {
+    const idMatch = url.match(/playlist\/(\d+)/);
+    if (!idMatch)
+        throw new Error('Invalid Deezer playlist URL');
+    const res = await fetch(`https://api.deezer.com/playlist/${idMatch[1]}`);
+    if (!res.ok)
+        throw new Error('Failed to fetch Deezer playlist');
+    const data = (await res.json());
+    return {
+        platform: 'deezer',
+        name: data.title ?? 'Deezer Import',
+        tracks: (data.tracks?.data ?? [])
+            .filter((t) => t.title)
+            .map((t) => ({ title: t.title, artist: t.artist?.name ?? '' })),
+    };
+}
+async function fetchHtmlMetaPlaylist(url, platform) {
+    const targetUrl = platform === 'spotify'
+        ? url.replace('open.spotify.com/playlist/', 'open.spotify.com/embed/playlist/')
+        : url;
+    const res = await fetch(targetUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+    });
+    if (!res.ok)
+        throw new Error(`Failed to fetch ${platform} page`);
+    const html = await res.text();
+    const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+    const name = titleMatch?.[1]?.replace(/\s*[-|].*$/, '').trim() || `${platform} Import`;
+    const tracks = [];
+    if (platform === 'spotify') {
+        const trackRegex = /"name":"([^"]{1,120})","artists":\[\{"name":"([^"]{1,100})"/g;
+        let m;
+        while ((m = trackRegex.exec(html)) !== null) {
+            tracks.push({ title: m[1], artist: m[2] });
+        }
+        if (tracks.length === 0) {
+            const altRegex = /"title":"([^"]{1,120})","subtitle":"([^"]{1,100})"/g;
+            while ((m = altRegex.exec(html)) !== null) {
+                tracks.push({ title: m[1], artist: m[2] });
+            }
+        }
+    }
+    else if (platform === 'apple_music') {
+        const ldJson = html.match(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/);
+        if (ldJson?.[1]) {
+            try {
+                const parsed = JSON.parse(ldJson[1]);
+                for (const t of parsed.track ?? []) {
+                    if (t.name)
+                        tracks.push({ title: t.name, artist: t.byArtist?.name ?? '' });
+                }
+            }
+            catch {
+                // Fallback below
+            }
+        }
+    }
+    else if (platform === 'youtube') {
+        const ytRegex = /"title":\{"runs":\[\{"text":"([^"]{1,120})"\}\]/g;
+        let m;
+        while ((m = ytRegex.exec(html)) !== null && tracks.length < 100) {
+            tracks.push({ title: m[1], artist: '' });
+        }
+    }
+    else if (platform === 'soundcloud') {
+        const scRegex = /<a itemprop="url" href="[^"]+">([^<]+)<\/a>/g;
+        let m;
+        while ((m = scRegex.exec(html)) !== null && tracks.length < 100) {
+            tracks.push({ title: m[1].trim(), artist: '' });
+        }
+    }
+    return { platform, name, tracks };
+}
+export async function previewExternalPlaylist(url) {
+    const platform = detectPlatform(url);
+    if (!platform)
+        throw new Error('Unsupported platform URL');
+    if (platform === 'deezer')
+        return fetchDeezerPlaylist(url);
+    return fetchHtmlMetaPlaylist(url, platform);
+}
+export async function runImportJob(jobId, playlistId, userId, entries) {
+    await db
+        .update(importJobs)
+        .set({ status: 'processing', totalTracks: entries.length, updatedAt: new Date() })
+        .where(eq(importJobs.id, jobId));
+    let matched = 0;
+    const failed = [];
+    for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const query = `${entry.title} ${entry.artist}`.trim();
+        const results = await searchUnifiedTracks(query, 1, 0);
+        if (results[0]) {
+            await db.insert(playlistItems).values({
+                playlistId,
+                trackId: results[0].id,
+                position: matched,
+                addedBy: userId,
+            });
+            matched++;
+        }
+        else {
+            failed.push(entry);
+        }
+        if (i % 3 === 0 || i === entries.length - 1) {
+            await db
+                .update(importJobs)
+                .set({ matchedTracks: matched, failedTracks: failed, updatedAt: new Date() })
+                .where(eq(importJobs.id, jobId));
+        }
+    }
+    await db
+        .update(importJobs)
+        .set({
+        status: 'completed',
+        matchedTracks: matched,
+        failedTracks: failed,
+        updatedAt: new Date(),
+    })
+        .where(eq(importJobs.id, jobId));
+}
+//# sourceMappingURL=importer.js.map

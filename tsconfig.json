@@ -1,0 +1,31 @@
+{
+  // Options du compilateur TypeScript
+  "compilerOptions": {
+    // Version JS cible en sortie (ES2022 compatible Node 22 et esbuild/drizzle-kit)
+    "target": "ES2022",
+    // Système de modules ESM moderne compatible Node
+    "module": "NodeNext",
+    // Résolution des imports selon standard Node ESM
+    "moduleResolution": "NodeNext",
+    // Dossier racine des fichiers sources TypeScript
+    "rootDir": "src",
+    // Dossier de sortie du code compilé JavaScript
+    "outDir": "dist",
+    // Active toutes les vérifications strictes de typage
+    "strict": true,
+    // Permet l'interopérabilité propre avec les modules CommonJS
+    "esModuleInterop": true,
+    // Ignore la vérification de types dans node_modules
+    "skipLibCheck": true,
+    // Force la cohérence de casse dans les noms de fichiers importés
+    "forceConsistentCasingInFileNames": true,
+    // Autorise l'import direct de fichiers JSON
+    "resolveJsonModule": true,
+    // Génère les sourcemaps pour le débogage
+    "sourceMap": true
+  },
+  // Dossiers inclus dans la compilation
+  "include": ["src/**/*"],
+  // Dossiers exclus de la compilation
+  "exclude": ["node_modules", "dist"]
+}
