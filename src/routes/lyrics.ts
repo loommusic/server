@@ -10,7 +10,9 @@ import { getLyricsForTrack } from '../services/lyrics.js';
 export async function lyricsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/lyrics/:trackId', { preHandler: [requireAuth] }, async (request, reply) => {
     const { trackId } = request.params as { trackId: string };
-    const data = await getLyricsForTrack(trackId);
+    const query = request.query as { refresh?: string };
+    const forceRefresh = query.refresh === 'true' || query.refresh === '1';
+    const data = await getLyricsForTrack(trackId, { forceRefresh });
     if (!data) return reply.status(404).send({ error: 'Track or lyrics not found' });
     return reply.send({ lyrics: data });
   });
@@ -28,7 +30,7 @@ export async function lyricsRoutes(app: FastifyInstance): Promise<void> {
 
     if (!updated) return reply.status(404).send({ error: 'Lyrics record not found' });
 
-    await redis.del(`lyrics:${trackId}`).catch(() => {});
+    await redis.del(`lyrics:v2:${trackId}`, `lyrics:${trackId}`).catch(() => {});
     return reply.send({ trackId, offsetMs: updated.offsetMs });
   });
 }

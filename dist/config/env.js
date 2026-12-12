@@ -30,6 +30,10 @@ const envSchema = z.object({
         .default('https://pipedapi.kavin.rocks,https://pipedapi.adminforge.de'),
     // URL de base de l'API LRCLIB pour les paroles synchronisées
     LRCLIB_API_URL: z.string().default('https://lrclib.net/api'),
+    // Miroirs LyricsPlus v2 (Apple Music TTML / Musixmatch / Spotify syllabe par syllabe)
+    LYRICSPLUS_API_URLS: z
+        .string()
+        .default('https://lyricsplus.binimum.org,https://lyricsplus.prjktla.my.id,https://lyricsplus.atomix.one,https://lyricsplus-seven.vercel.app'),
 });
 // Valide process.env au démarrage et exporte l'objet typé
 export const env = envSchema.parse(process.env);

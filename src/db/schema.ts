@@ -38,6 +38,7 @@ export interface LyricLine {
   startMs: number;
   endMs?: number;
   words?: LyricWord[];
+  isInstrumental?: boolean;
 }
 
 export const users = pgTable('users', {
