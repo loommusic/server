@@ -30,7 +30,7 @@ export async function lyricsRoutes(app: FastifyInstance): Promise<void> {
 
     if (!updated) return reply.status(404).send({ error: 'Lyrics record not found' });
 
-    await redis.del(`lyrics:v2:${trackId}`, `lyrics:${trackId}`).catch(() => {});
+    await redis.del(`lyrics:v3:${trackId}`, `lyrics:v2:${trackId}`, `lyrics:${trackId}`).catch(() => {});
     return reply.send({ trackId, offsetMs: updated.offsetMs });
   });
 }

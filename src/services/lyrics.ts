@@ -19,8 +19,8 @@ export interface LyricsPayload {
   source?: string | null;
 }
 
-const INTRO_GAP_MS = 4000;
-const INTERLUDE_GAP_MS = 3500;
+const INTRO_GAP_MS = 3500;
+const INTERLUDE_GAP_MS = 2500;
 const INSTRUMENTAL_TEXT = '♪ ♪ ♪';
 
 function parseTimestampMs(raw: string): number {
@@ -42,11 +42,11 @@ function cleanTrackTitle(title: string): string {
 
 function estimateVocalDurationMs(text: string): number {
   const clean = text.trim();
-  if (!clean) return 1000;
+  if (!clean) return 800;
   const words = clean.split(/\s+/).filter(Boolean).length;
   const chars = clean.length;
-  const estimated = 400 + chars * 68 + words * 85;
-  return Math.max(900, Math.min(5400, estimated));
+  const estimated = 300 + chars * 58 + words * 75;
+  return Math.max(650, Math.min(4800, estimated));
 }
 
 function splitWordToSyllables(word: string, startMs: number, endMs: number): LyricSyllable[] {
@@ -312,11 +312,13 @@ function parseLyricsPlus(data: LyricsPlusResponse): {
       parsed.push({
         text,
         startMs,
-        endMs: endMs ?? lastWordEnd,
+        endMs: lastWordEnd ?? endMs,
         words: words.length ? words : undefined,
       });
     } else {
-      parsed.push({ text, startMs, endMs });
+      // Line-only LyricsPlus sets item.duration = nextLine.time - item.time (stretching across melodies).
+      // Leave endMs undefined so finalizeSyncedLines uses realistic vocal duration & inserts interludes.
+      parsed.push({ text, startMs });
     }
   }
 
@@ -559,7 +561,7 @@ export async function getLyricsForTrack(
   trackId: string,
   options: { forceRefresh?: boolean } = {}
 ): Promise<LyricsPayload | null> {
-  const cacheKey = `lyrics:v2:${trackId}`;
+  const cacheKey = `lyrics:v3:${trackId}`;
   if (!options.forceRefresh) {
     const cached = await getCachedJson<LyricsPayload>(cacheKey);
     if (cached) return cached;
@@ -571,6 +573,7 @@ export async function getLyricsForTrack(
     const hasModernSyllables =
       existing &&
       existing.syncType === 'syllable' &&
+      existing.source !== 'lyricsplus' &&
       existing.syncedLines.some((l) => (l.words?.length ?? 0) > 0);
 
     if (existing && (hasModernSyllables || existing.syncType === 'none')) {
