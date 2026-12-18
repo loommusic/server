@@ -41,10 +41,20 @@ jobs:
           tailscale status
           ping -c 3 "$SERVER_HOST" || echo "Ping KO, le SSH va nous dire si c'est vraiment bloqué"
 
+      # Clé SSH encodée en base64 (une seule ligne) : aucun problème de copier-coller Windows
       - name: Configurer la clé SSH
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.SERVER_SSH_KEY }}
+        env:
+          SERVER_SSH_KEY_B64: ${{ secrets.SERVER_SSH_KEY_B64 }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s' "$SERVER_SSH_KEY_B64" | base64 -d > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          eval "$(ssh-agent -s)"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          ssh-add ~/.ssh/id_ed25519
+          ssh-add -l
 
       - name: Ajouter le serveur aux hôtes connus
         run: ssh-keyscan -p "$SERVER_PORT" -H "$SERVER_HOST" >> ~/.ssh/known_hosts
