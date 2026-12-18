@@ -26,6 +26,9 @@ jobs:
     steps:
       - name: Récupérer les fichiers du repo
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
       # Le runner GitHub rejoint ton tailnet le temps du déploiement
       - name: Se connecter à Tailscale
