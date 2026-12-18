@@ -1,0 +1,90 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+# ===== Réglages =====
+env:
+  APP_NAME: mon-app                                # doit correspondre au "name" dans ecosystem.config.js
+  SERVER_PATH: ${{ vars.SERVER_PATH || '/var/www/mon-app' }}
+  SERVER_HOST: ${{ secrets.SERVER_HOST }}          # IP Tailscale du serveur (100.x.x.x)
+  SERVER_USER: ${{ secrets.SERVER_USER }}
+  SERVER_PORT: ${{ secrets.SERVER_PORT || '22' }}
+
+jobs:
+  deploy:
+    name: Deploy to Linux server via Tailscale (PM2)
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - name: Récupérer les fichiers du repo
+        uses: actions/checkout@v4
+
+      # Le runner GitHub rejoint ton tailnet le temps du déploiement
+      - name: Se connecter à Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+      - name: Vérifier l'accès au serveur
+        run: |
+          tailscale status
+          ping -c 3 "$SERVER_HOST" || echo "Ping KO, le SSH va nous dire si c'est vraiment bloqué"
+
+      - name: Configurer la clé SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SERVER_SSH_KEY }}
+
+      - name: Ajouter le serveur aux hôtes connus
+        run: ssh-keyscan -p "$SERVER_PORT" -H "$SERVER_HOST" >> ~/.ssh/known_hosts
+
+      - name: Créer le dossier sur le serveur
+        run: |
+          ssh -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" \
+            "mkdir -p '$SERVER_PATH/logs'"
+
+      # Envoie les fichiers SANS .git, node_modules ni .env
+      # (le .env déjà sur le serveur n'est jamais écrasé)
+      - name: Envoyer les fichiers sur le serveur
+        run: |
+          rsync -avz --progress -e "ssh -p $SERVER_PORT" \
+            --exclude '.git' \
+            --exclude 'node_modules' \
+            --exclude '.env' \
+            --exclude 'logs' \
+            --exclude 'dist' \
+            --exclude '.next' \
+            ./ "$SERVER_USER@$SERVER_HOST:$SERVER_PATH/"
+
+      # Install + build + start exécutés SUR le serveur
+      - name: Install, build et démarrage PM2 sur le serveur
+        run: |
+          ssh -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" bash -s <<EOF
+          set -e
+          cd "$SERVER_PATH"
+
+          if ! command -v pm2 >/dev/null 2>&1; then
+            echo "PM2 introuvable, installation..."
+            sudo npm install -g pm2 || npm install -g pm2
+          fi
+
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+          npm run build --if-present
+
+          pm2 startOrRestart ecosystem.config.js --update-env
+          pm2 save
+          pm2 status "$APP_NAME"
+          EOF
