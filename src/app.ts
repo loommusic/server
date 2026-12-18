@@ -28,7 +28,7 @@ export async function buildApp() {
     credentials: true,
   });
 
-  await app.register(multipart, { limits: { fileSize: 5 * 1024 * 1024 } });
+  await app.register(multipart, { limits: { fileSize: 50 * 1024 * 1024 } });
   await app.register(websocket);
 
   const redisReady = await checkRedisHealth();
