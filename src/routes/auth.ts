@@ -39,6 +39,16 @@ function isAllowedRedirectUri(rawUrl: string): boolean {
     ) {
       return true;
     }
+    if (parsed.protocol === 'https:') {
+      const h = parsed.hostname.toLowerCase();
+      if (
+        h === 'loommusic.github.io' ||
+        h === 'nordicproject.tech' ||
+        h.endsWith('.nordicproject.tech')
+      ) {
+        return true;
+      }
+    }
     if (env.CORS_ORIGINS !== '*') {
       const allowedOrigins = env.CORS_ORIGINS.split(',').map((o) => o.trim());
       if (allowedOrigins.includes(parsed.origin)) return true;
