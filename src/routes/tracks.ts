@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAuth } from '../auth/auth.js';
+import { requireAuth, verifyLoomSession } from '../auth/auth.js';
 import { db } from '../db/index.js';
 import { tracks } from '../db/schema.js';
 import {
@@ -16,16 +16,43 @@ import {
 import { getRadioForTrack, resolveBestTrackStream } from '../services/sourceManager.js';
 
 export async function trackRoutes(app: FastifyInstance): Promise<void> {
-  // Check & stream a manually uploaded MP3/M4A override for a track (must be declared before /tracks/:trackId!)
-  app.get('/tracks/override', { preHandler: [requireAuth] }, async (request, reply) => {
+  // Fast existence check for manually uploaded MP3/M4A override (0 audio bytes transferred)
+  app.head('/tracks/override', async (request, reply) => {
     const q = z
       .object({
+        token: z.string().optional(),
+        trackId: z.string().optional(),
+        title: z.string().optional(),
+        artist: z.string().optional(),
+      })
+      .safeParse(request.query);
+    if (!q.success) return reply.status(400).send();
+    const authHeader = request.headers.authorization;
+    const rawToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : q.data.token?.trim();
+    if (!rawToken || !(await verifyLoomSession(rawToken))) return reply.status(401).send();
+
+    const found = findAudioOverride(q.data);
+    if (!found) return reply.status(404).send();
+    return reply.status(200).header('Content-Type', found.entry.mimeType).send();
+  });
+
+  // Stream a manually uploaded MP3/M4A override for a track (accepts Bearer header OR ?token= for iOS <audio>)
+  app.get('/tracks/override', async (request, reply) => {
+    const q = z
+      .object({
+        token: z.string().optional(),
         trackId: z.string().optional(),
         title: z.string().optional(),
         artist: z.string().optional(),
       })
       .safeParse(request.query);
     if (!q.success) return reply.status(400).send({ error: 'Invalid query' });
+
+    const authHeader = request.headers.authorization;
+    const rawToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : q.data.token?.trim();
+    if (!rawToken || !(await verifyLoomSession(rawToken))) {
+      return reply.status(401).send({ error: 'Unauthorized' });
+    }
 
     const found = findAudioOverride(q.data);
     if (!found) return reply.status(404).send({ error: 'No override' });
