@@ -13,7 +13,9 @@ import {
   saveAudioOverrideFile,
   sendDiscordReportWebhook,
 } from '../services/audioOverrides.js';
+import { getCachedJson, setCachedJson } from '../cache/redis.js';
 import { getRadioForTrack, resolveBestTrackStream } from '../services/sourceManager.js';
+import { searchYouTube } from '../services/sources/youtube.js';
 
 export async function trackRoutes(app: FastifyInstance): Promise<void> {
   // Fast existence check for manually uploaded MP3/M4A override (0 audio bytes transferred)
@@ -152,6 +154,55 @@ export async function trackRoutes(app: FastifyInstance): Promise<void> {
 
     const saved = saveAudioOverrideFile(entry, buf, file.filename || 'override.mp3', file.mimetype || 'audio/mpeg');
     return reply.send({ ok: true, filename: saved.filename, size: saved.size });
+  });
+
+  // Lightweight 25-byte JSON lookup returning ONLY a YouTube videoId for client-side YT IFrame playback
+  // (ZERO audio bytes ever touch the Loom server; cached 24h in Redis)
+  app.get('/tracks/:trackId/yt-id', { preHandler: [requireAuth] }, async (request, reply) => {
+    const { trackId } = request.params as { trackId: string };
+    const q = z
+      .object({
+        title: z.string().optional(),
+        artist: z.string().optional(),
+      })
+      .safeParse(request.query);
+    if (!q.success) return reply.status(400).send({ error: 'Invalid query' });
+
+    if (trackId.startsWith('yt:') && trackId.length === 14) {
+      return reply.send({ videoId: trackId.slice(3) });
+    }
+
+    const cacheKey = `ytid:v1:${trackId}`;
+    const cached = await getCachedJson<{ videoId: string }>(cacheKey);
+    if (cached?.videoId) return reply.send(cached);
+
+    let title = q.data.title?.trim() ?? '';
+    let artist = q.data.artist?.trim() ?? '';
+    if (!title) {
+      const row = await db.query.tracks.findFirst({
+        where: eq(tracks.id, trackId),
+        columns: { title: true, artists: true, sourceMappings: true },
+      });
+      if (row?.sourceMappings?.youtube) {
+        const res = { videoId: row.sourceMappings.youtube };
+        await setCachedJson(cacheKey, res, 60 * 60 * 24);
+        return reply.send(res);
+      }
+      if (row) {
+        title = row.title;
+        artist = row.artists[0] ?? '';
+      }
+    }
+    if (!title) return reply.status(404).send({ error: 'Track not found' });
+
+    const matches = await searchYouTube(`${title} ${artist}`.trim(), 5);
+    const best = matches[0];
+    if (!best?.externalId) {
+      return reply.status(404).send({ error: 'No YouTube match found' });
+    }
+    const payload = { videoId: best.externalId };
+    await setCachedJson(cacheKey, payload, 60 * 60 * 24);
+    return reply.send(payload);
   });
 
   app.get('/tracks/:trackId', { preHandler: [requireAuth] }, async (request, reply) => {
