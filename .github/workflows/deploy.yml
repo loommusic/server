@@ -97,5 +97,5 @@ jobs:
 
           npm run build --if-present
 
-          sudo -H pm2 restart 1
+          sudo -H pm2 restart loom-backend
           EOF
