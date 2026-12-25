@@ -3,7 +3,7 @@ import { db } from '../db/index.js';
 import { importJobs, playlistItems } from '../db/schema.js';
 import { searchUnifiedTracks } from './sourceManager.js';
 
-export type SupportedPlatform = 'spotify' | 'deezer' | 'youtube' | 'soundcloud' | 'apple_music';
+export type SupportedPlatform = 'spotify' | 'deezer' | 'youtube' | 'soundcloud' | 'apple_music' | 'liner';
 
 export interface ExternalTrackEntry {
   title: string;
@@ -22,12 +22,32 @@ const ALLOWED_HOSTS: Record<SupportedPlatform, string[]> = {
   youtube: ['www.youtube.com', 'youtube.com', 'music.youtube.com', 'youtu.be'],
   soundcloud: ['soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com'],
   apple_music: ['music.apple.com'],
+  liner: ['link.tryliner.fun', 'tryliner.fun', 'www.tryliner.fun', 'app.tryliner.fun'],
 };
+
+function normalizeExternalUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (trimmed.toLowerCase().startsWith('liner://playlist')) {
+    return trimmed.replace(/^liner:\/\//i, 'https://link.tryliner.fun/');
+  }
+  return trimmed;
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)));
+}
 
 export function detectPlatform(rawUrl: string): SupportedPlatform | null {
   let parsed: URL;
   try {
-    parsed = new URL(rawUrl);
+    parsed = new URL(normalizeExternalUrl(rawUrl));
   } catch {
     return null;
   }
@@ -40,6 +60,38 @@ export function detectPlatform(rawUrl: string): SupportedPlatform | null {
     if (hosts.includes(host)) return platform;
   }
   return null;
+}
+
+async function fetchLinerPlaylist(rawUrl: string): Promise<ExternalPlaylistPreview> {
+  const targetUrl = normalizeExternalUrl(rawUrl);
+  const res = await fetch(targetUrl, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+  });
+  if (!res.ok) throw new Error('Failed to fetch Liner playlist');
+  const html = await res.text();
+
+  const h1Match = html.match(/<h1[^>]*class="title"[^>]*>([\s\S]*?)<\/h1>/i);
+  const ogTitleMatch = html.match(/<meta[^>]*property="og:title"[^>]*content="([^"]+)"/i);
+  const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+  const rawName = h1Match?.[1] ?? ogTitleMatch?.[1] ?? titleMatch?.[1] ?? 'Liner Import';
+  const name = decodeHtmlEntities(rawName.replace(/<[^>]+>/g, '')).trim() || 'Liner Import';
+
+  const tracks: ExternalTrackEntry[] = [];
+  const anchorRegex = /<a[^>]*class="row"[^>]*>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = anchorRegex.exec(html)) !== null) {
+    // Strip nested Explicit badge <span class="e">E</span> before extracting .name and .by
+    const rowHtml = m[1].replace(/<span[^>]*class="e"[^>]*>[\s\S]*?<\/span>/gi, '');
+    const nameMatch = rowHtml.match(/<span[^>]*class="name"[^>]*>([\s\S]*?)<\/span>/i);
+    const byMatch = rowHtml.match(/<span[^>]*class="by"[^>]*>([\s\S]*?)<\/span>/i);
+    const cleanTitle = decodeHtmlEntities((nameMatch?.[1] ?? '').replace(/<[^>]+>/g, '')).trim();
+    const cleanArtist = decodeHtmlEntities((byMatch?.[1] ?? '').replace(/<[^>]+>/g, '')).trim();
+    if (cleanTitle) {
+      tracks.push({ title: cleanTitle, artist: cleanArtist });
+    }
+  }
+
+  return { platform: 'liner', name, tracks };
 }
 
 async function fetchDeezerPlaylist(url: string): Promise<ExternalPlaylistPreview> {
@@ -128,6 +180,7 @@ export async function previewExternalPlaylist(url: string): Promise<ExternalPlay
   const platform = detectPlatform(url);
   if (!platform) throw new Error('Unsupported platform URL');
   if (platform === 'deezer') return fetchDeezerPlaylist(url);
+  if (platform === 'liner') return fetchLinerPlaylist(url);
   return fetchHtmlMetaPlaylist(url, platform);
 }
 

@@ -172,7 +172,7 @@ export const importJobs = pgTable('import_jobs', {
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
   platform: text('platform')
-    .$type<'spotify' | 'deezer' | 'youtube' | 'soundcloud' | 'apple_music'>()
+    .$type<'spotify' | 'deezer' | 'youtube' | 'soundcloud' | 'apple_music' | 'liner'>()
     .notNull(),
   sourceUrl: text('source_url').notNull(),
   targetPlaylistId: uuid('target_playlist_id').references(() => playlists.id, {
