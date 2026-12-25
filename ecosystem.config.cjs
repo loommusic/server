@@ -1,40 +1,44 @@
 // Exporte la configuration PM2 au format CommonJS
 module.exports = {
-  // Liste des applications managÃ©es par PM2
+  // Liste des applications managées par PM2
   apps: [
     {
-      // Nom du processus affichÃ© dans `pm2 list` et les logs
+      // Nom du processus affiché dans `pm2 list` et les logs
       name: 'loom-backend',
-      // Chemin vers le fichier JavaScript compilÃ© Ã  exÃ©cuter
+      // Chemin vers le fichier JavaScript compilé à exécuter
       script: './dist/server.js',
-      // Charge automatiquement le fichier .env au dÃ©marrage de Node 22
+      // Charge automatiquement le fichier .env au démarrage de Node 22
       node_args: '--env-file=.env',
-      // RÃ©pertoire de travail du processus
+      // Répertoire de travail du processus
       cwd: __dirname,
-      // Nombre d'instances (1 obligatoire tant que Loom Connect WS est en mÃ©moire)
+      // Utilisateur sans privilèges qui exécute l'application
+      uid: 'loom',
+      gid: 'loom',
+      env: { HOME: '/var/lib/loom' },
+      // Nombre d'instances (1 obligatoire tant que Loom Connect WS est en mémoire)
       instances: 1,
-      // Mode d'exÃ©cution fork (adaptÃ© Ã  1 instance avec WebSockets)
+      // Mode d'exécution fork (adapté à 1 instance avec WebSockets)
       exec_mode: 'fork',
-      // RedÃ©marre automatiquement le serveur en cas de crash
+      // Redémarre automatiquement le serveur en cas de crash
       autorestart: true,
-      // DÃ©sactive le watch de fichiers en production
+      // Désactive le watch de fichiers en production
       watch: false,
-      // RedÃ©marre si la consommation RAM dÃ©passe 1 Go
+      // Redémarre si la consommation RAM dépasse 1 Go
       max_memory_restart: '1G',
       // Charge les variables d'environnement depuis .env en production
       env_production: {
-        // DÃ©finit l'environnement Node en mode production
+        // Définit l'environnement Node en mode production
         NODE_ENV: 'production',
-        // Port d'Ã©coute interne derriÃ¨re Cloudflare Tunnel
+        // Port d'écoute interne derrière Cloudflare Tunnel
         PORT: 3000,
       },
       // Fichier de sortie des logs standards
-      out_file: './logs/loom-out.log',
+      out_file: '/var/log/loom/loom-out.log',
       // Fichier de sortie des logs d'erreurs
-      error_file: './logs/loom-err.log',
+      error_file: '/var/log/loom/loom-err.log',
       // Ajoute date/heure devant chaque ligne de log
       time: true,
-      // DÃ©lai maximal (ms) avant kill forcÃ© lors d'un reload/stop
+      // Délai maximal (ms) avant kill forcé lors d'un reload/stop
       kill_timeout: 5000,
     },
   ],
