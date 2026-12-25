@@ -1,0 +1,101 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+# ===== Réglages =====
+env:
+  APP_NAME: mon-app                                # doit correspondre au "name" dans ecosystem.config.js
+  SERVER_PATH: ${{ vars.SERVER_PATH || '/var/www/mon-app' }}
+  SERVER_HOST: ${{ secrets.SERVER_HOST }}          # IP Tailscale du serveur (100.x.x.x)
+  SERVER_USER: ${{ secrets.SERVER_USER }}          # loomdeploy
+  SERVER_PORT: ${{ secrets.SERVER_PORT || '22' }}
+
+jobs:
+  deploy:
+    name: Deploy to Linux server via Tailscale (PM2)
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - name: Récupérer les fichiers du repo
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 1
+
+      # Le runner GitHub rejoint ton tailnet le temps du déploiement
+      - name: Se connecter à Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+      - name: Vérifier l'accès au serveur
+        run: |
+          tailscale status
+          ping -c 3 "$SERVER_HOST" || echo "Ping KO, le SSH va nous dire si c'est vraiment bloqué"
+
+      # Clé SSH encodée en base64 (une seule ligne) : aucun problème de copier-coller Windows
+      - name: Configurer la clé SSH
+        env:
+          SERVER_SSH_KEY_B64: ${{ secrets.SERVER_SSH_KEY_B64 }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s' "$SERVER_SSH_KEY_B64" | base64 -d > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          eval "$(ssh-agent -s)"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          ssh-add ~/.ssh/id_ed25519
+          ssh-add -l
+
+      - name: Ajouter le serveur aux hôtes connus
+        run: ssh-keyscan -p "$SERVER_PORT" -H "$SERVER_HOST" >> ~/.ssh/known_hosts
+
+      - name: Créer le dossier sur le serveur
+        run: |
+          ssh -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" \
+            "mkdir -p '$SERVER_PATH/logs'"
+
+      # Envoie les fichiers SANS .git, node_modules ni .env
+      # (le .env déjà sur le serveur n'est jamais écrasé)
+      - name: Envoyer les fichiers sur le serveur
+        run: |
+          rsync -avz --progress -e "ssh -p $SERVER_PORT" \
+            --exclude '.git' \
+            --exclude 'node_modules' \
+            --exclude '.env' \
+            --exclude 'logs' \
+            --exclude 'dist' \
+            --exclude '.next' \
+            ./ "$SERVER_USER@$SERVER_HOST:$SERVER_PATH/"
+
+      # Install + build sur le serveur, puis redémarrage du process PM2 n°1 (root)
+      - name: Install, build et restart PM2 sur le serveur
+        run: |
+          ssh -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" bash -s <<EOF
+          set -e
+          cd "$SERVER_PATH"
+
+          if ! command -v pm2 >/dev/null 2>&1; then
+            echo "PM2 introuvable : installe-le en admin (sudo npm install -g pm2)"
+            exit 1
+          fi
+
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+          npm run build --if-present
+
+          sudo -H pm2 restart 1
+          EOF

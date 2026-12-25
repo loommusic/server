@@ -37,6 +37,10 @@ const envSchema = z.object({
     .default(
       'https://lyricsplus.binimum.org,https://lyricsplus.prjktla.my.id,https://lyricsplus.atomix.one,https://lyricsplus-seven.vercel.app'
     ),
+  // Webhook Discord privé pour les signalements de mauvaise piste audio (ne jamais commiter en dur)
+  DISCORD_REPORT_WEBHOOK_URL: z.string().default(''),
+  // Dossier de stockage persistant des fichiers MP3/M4A uploadés manuellement
+  AUDIO_OVERRIDES_DIR: z.string().default('./data/audio-overrides'),
 });
 
 // Valide process.env au démarrage et exporte l'objet typé
