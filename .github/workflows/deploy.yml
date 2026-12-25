@@ -9,20 +9,23 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
-# ===== Réglages =====
-env:
-  APP_NAME: mon-app                                # doit correspondre au "name" dans ecosystem.config.js
-  SERVER_PATH: ${{ vars.SERVER_PATH || '/var/www/mon-app' }}
-  SERVER_HOST: ${{ secrets.SERVER_HOST }}          # IP Tailscale du serveur (100.x.x.x)
-  SERVER_USER: ${{ secrets.SERVER_USER }}          # loomdeploy
-  SERVER_PORT: ${{ secrets.SERVER_PORT || '22' }}
-
 jobs:
   deploy:
     name: Deploy to Linux server via Tailscale (PM2)
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 30
+
+    # ===== Réglages =====
+    # Au niveau du job (et non du workflow) pour lire les secrets
+    # de l'environnement "production"
+    env:
+      APP_NAME: loom-backend                           # nom du process PM2
+      SERVER_PATH: ${{ vars.SERVER_PATH || '/var/www/mon-app' }}
+      SERVER_HOST: ${{ secrets.SERVER_HOST }}          # IP Tailscale du serveur (100.x.x.x)
+      SERVER_USER: ${{ secrets.SERVER_USER }}          # loomdeploy
+      SERVER_PORT: ${{ secrets.SERVER_PORT || '22' }}
+
     steps:
       - name: Récupérer les fichiers du repo
         uses: actions/checkout@v6
@@ -38,8 +41,10 @@ jobs:
 
       - name: Vérifier l'accès au serveur
         run: |
+          test -n "$SERVER_HOST" || { echo "Secret SERVER_HOST vide"; exit 1; }
+          test -n "$SERVER_USER" || { echo "Secret SERVER_USER vide"; exit 1; }
           tailscale status
-          ping -c 3 "$SERVER_HOST" || echo "Ping KO, le SSH va nous dire si c'est vraiment bloqué"
+          tailscale ping -c 5 "$SERVER_HOST" || echo "Ping Tailscale non concluant, on teste SSH"
 
       # Clé SSH encodée en base64 (une seule ligne) : aucun problème de copier-coller Windows
       - name: Configurer la clé SSH
@@ -57,7 +62,12 @@ jobs:
           ssh-add -l
 
       - name: Ajouter le serveur aux hôtes connus
-        run: ssh-keyscan -p "$SERVER_PORT" -H "$SERVER_HOST" >> ~/.ssh/known_hosts
+        run: |
+          if ! ssh-keyscan -T 10 -p "$SERVER_PORT" -H "$SERVER_HOST" >> ~/.ssh/known_hosts; then
+            echo "Serveur SSH injoignable, détail :"
+            ssh-keyscan -v -T 10 -p "$SERVER_PORT" "$SERVER_HOST" || true
+            exit 1
+          fi
 
       - name: Créer le dossier sur le serveur
         run: |
@@ -77,7 +87,7 @@ jobs:
             --exclude '.next' \
             ./ "$SERVER_USER@$SERVER_HOST:$SERVER_PATH/"
 
-      # Install + build sur le serveur, puis redémarrage du process PM2 n°1 (root)
+      # Install + build sur le serveur, puis redémarrage du process PM2 (root)
       - name: Install, build et restart PM2 sur le serveur
         run: |
           ssh -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" bash -s <<EOF
@@ -97,5 +107,5 @@ jobs:
 
           npm run build --if-present
 
-          sudo -H pm2 restart loom-backend
+          sudo -n -H pm2 restart "$APP_NAME"
           EOF
