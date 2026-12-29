@@ -9,11 +9,15 @@ import {
   detectPlatform,
   previewExternalPlaylist,
   runImportJob,
+  type ExternalPlaylistPreview,
 } from '../services/importer.js';
+
+// A playlist URL, or a list of track links copied from Spotify.
+const importSource = z.string().trim().min(1).max(500_000);
 
 export async function importerRoutes(app: FastifyInstance): Promise<void> {
   app.post('/import/preview', { preHandler: [requireAuth] }, async (request, reply) => {
-    const parsed = z.object({ url: z.string().url() }).safeParse(request.body);
+    const parsed = z.object({ url: importSource }).safeParse(request.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
 
     try {
@@ -27,7 +31,7 @@ export async function importerRoutes(app: FastifyInstance): Promise<void> {
   app.post('/import/playlist', { preHandler: [requireAuth] }, async (request, reply) => {
     const parsed = z
       .object({
-        url: z.string().url(),
+        url: importSource,
         name: z.string().min(1).max(100).optional(),
         targetPlaylistId: z.string().uuid().optional(),
       })
@@ -37,7 +41,12 @@ export async function importerRoutes(app: FastifyInstance): Promise<void> {
     const platform = detectPlatform(parsed.data.url);
     if (!platform) return reply.status(400).send({ error: 'Unsupported platform URL' });
 
-    const preview = await previewExternalPlaylist(parsed.data.url);
+    let preview: ExternalPlaylistPreview;
+    try {
+      preview = await previewExternalPlaylist(parsed.data.url);
+    } catch (err) {
+      return reply.status(400).send({ error: (err as Error).message });
+    }
     let playlistId = parsed.data.targetPlaylistId;
 
     if (!playlistId) {
@@ -60,10 +69,11 @@ export async function importerRoutes(app: FastifyInstance): Promise<void> {
       .values({
         userId: request.authUser!.id,
         platform,
-        sourceUrl: parsed.data.url,
+        sourceUrl: parsed.data.url.slice(0, 500),
         targetPlaylistId: playlistId,
         status: 'pending',
         totalTracks: preview.tracks.length,
+        error: preview.warning,
       })
       .returning();
 

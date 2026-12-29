@@ -8,13 +8,22 @@ export type SupportedPlatform = 'spotify' | 'deezer' | 'youtube' | 'soundcloud' 
 export interface ExternalTrackEntry {
   title: string;
   artist: string;
+  /** Set when only a Spotify track link is known; title and artist are read during the job. */
+  spotifyId?: string;
 }
 
 export interface ExternalPlaylistPreview {
   platform: SupportedPlatform;
   name: string;
   tracks: ExternalTrackEntry[];
+  /** Shown to the user when the import cannot be complete. */
+  warning?: string;
 }
+
+const MAX_IMPORT_TRACKS = 5000;
+const SPOTIFY_PUBLIC_LIMIT = 100;
+const SPOTIFY_BATCH = 5;
+const BROWSER_HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
 
 const ALLOWED_HOSTS: Record<SupportedPlatform, string[]> = {
   spotify: ['open.spotify.com'],
@@ -45,6 +54,7 @@ function decodeHtmlEntities(input: string): string {
 }
 
 export function detectPlatform(rawUrl: string): SupportedPlatform | null {
+  if (extractSpotifyTrackIds(rawUrl).length > 0) return 'spotify';
   let parsed: URL;
   try {
     parsed = new URL(normalizeExternalUrl(rawUrl));
@@ -100,30 +110,128 @@ async function fetchDeezerPlaylist(url: string): Promise<ExternalPlaylistPreview
 
   const res = await fetch(`https://api.deezer.com/playlist/${idMatch[1]}`);
   if (!res.ok) throw new Error('Failed to fetch Deezer playlist');
-  const data = (await res.json()) as {
-    title?: string;
-    tracks?: { data?: Array<{ title?: string; artist?: { name?: string } }> };
-  };
+  const data = (await res.json()) as { title?: string };
 
-  return {
-    platform: 'deezer',
-    name: data.title ?? 'Deezer Import',
-    tracks: (data.tracks?.data ?? [])
-      .filter((t) => t.title)
-      .map((t) => ({ title: t.title!, artist: t.artist?.name ?? '' })),
-  };
+  // The playlist endpoint stops at 400 tracks, so read the paginated one.
+  const tracks: ExternalTrackEntry[] = [];
+  for (let index = 0; index < MAX_IMPORT_TRACKS; index += 100) {
+    const pageRes = await fetch(
+      `https://api.deezer.com/playlist/${idMatch[1]}/tracks?limit=100&index=${index}`
+    );
+    if (!pageRes.ok) throw new Error('Failed to fetch Deezer playlist');
+    const page = (await pageRes.json()) as {
+      data?: Array<{ title?: string; artist?: { name?: string } }>;
+      next?: string;
+      error?: { message?: string };
+    };
+    if (page.error) throw new Error(page.error.message ?? 'Failed to fetch Deezer playlist');
+    for (const t of page.data ?? []) {
+      if (t.title) tracks.push({ title: t.title, artist: t.artist?.name ?? '' });
+    }
+    if (!page.next) break;
+  }
+
+  return { platform: 'deezer', name: data.title ?? 'Deezer Import', tracks };
+}
+
+interface SpotifyEmbedEntity {
+  name?: string;
+  artists?: Array<{ name?: string }>;
+  trackList?: Array<{ title?: string; subtitle?: string }>;
+}
+
+function parseSpotifyEmbed(html: string): SpotifyEmbedEntity | null {
+  const script = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!script) return null;
+  try {
+    const parsed = JSON.parse(script[1]) as {
+      props?: { pageProps?: { state?: { data?: { entity?: SpotifyEmbedEntity } } } };
+    };
+    return parsed.props?.pageProps?.state?.data?.entity ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Extracts track IDs from links copied out of Spotify (Ctrl+A, Ctrl+C in a playlist). */
+export function extractSpotifyTrackIds(input: string): string[] {
+  const regex =
+    /(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/|spotify:track:)([A-Za-z0-9]{22})/gi;
+  return Array.from(input.matchAll(regex), (m) => m[1]).slice(0, MAX_IMPORT_TRACKS);
+}
+
+async function fetchSpotifyTrack(id: string): Promise<ExternalTrackEntry | null> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const res = await fetch(`https://open.spotify.com/embed/track/${id}`, {
+        headers: BROWSER_HEADERS,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) {
+        const entity = parseSpotifyEmbed(await res.text());
+        if (!entity?.name) return null;
+        const artist = (entity.artists ?? []).map((a) => a.name).filter(Boolean).join(', ');
+        return { title: entity.name, artist };
+      }
+      if (res.status !== 429 && res.status < 500) return null;
+    } catch {
+      // Network error or timeout: retry below
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000 * (attempt + 1)));
+  }
+  return null;
+}
+
+/** Real playlist size, or null when Spotify does not expose it. */
+async function fetchSpotifyPlaylistSize(id: string): Promise<number | null> {
+  try {
+    const res = await fetch(`https://open.spotify.com/playlist/${id}`, {
+      headers: BROWSER_HEADERS,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const count = (await res.text()).match(/name="music:song_count" content="(\d+)"/);
+    return count ? Number(count[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchSpotifyPlaylist(url: string): Promise<ExternalPlaylistPreview> {
+  const id = new URL(url.trim()).pathname.match(/\/playlist\/([A-Za-z0-9]{22})/)?.[1];
+  if (!id) throw new Error('Invalid Spotify playlist URL');
+
+  const res = await fetch(`https://open.spotify.com/embed/playlist/${id}`, {
+    headers: BROWSER_HEADERS,
+  });
+  if (!res.ok) throw new Error('Failed to fetch spotify page');
+  const entity = parseSpotifyEmbed(await res.text());
+  if (!entity?.trackList) throw new Error('Could not read this Spotify playlist. Is it public?');
+
+  const tracks = entity.trackList
+    .filter((t) => t.title)
+    .map((t) => ({ title: t.title!, artist: (t.subtitle ?? '').replace(/\u00a0/g, ' ') }));
+
+  // Spotify's public page never lists more than 100 tracks.
+  let warning: string | undefined;
+  if (entity.trackList.length >= SPOTIFY_PUBLIC_LIMIT) {
+    const size = await fetchSpotifyPlaylistSize(id);
+    if (size === null || size > entity.trackList.length) {
+      warning =
+        `Spotify only shares the first ${entity.trackList.length} tracks of a playlist link` +
+        `${size ? ` (this one has ${size})` : ''}. To import them all, open the playlist in Spotify ` +
+        'on a computer, press Ctrl+A then Ctrl+C, and paste here instead of the link.';
+    }
+  }
+
+  return { platform: 'spotify', name: entity.name ?? 'Spotify Import', tracks, warning };
 }
 
 async function fetchHtmlMetaPlaylist(
   url: string,
   platform: SupportedPlatform
 ): Promise<ExternalPlaylistPreview> {
-  const targetUrl =
-    platform === 'spotify'
-      ? url.replace('open.spotify.com/playlist/', 'open.spotify.com/embed/playlist/')
-      : url;
-
-  const res = await fetch(targetUrl, {
+  const res = await fetch(url, {
     headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
   });
   if (!res.ok) throw new Error(`Failed to fetch ${platform} page`);
@@ -133,19 +241,7 @@ async function fetchHtmlMetaPlaylist(
   const name = titleMatch?.[1]?.replace(/\s*[-|].*$/, '').trim() || `${platform} Import`;
   const tracks: ExternalTrackEntry[] = [];
 
-  if (platform === 'spotify') {
-    const trackRegex = /"name":"([^"]{1,120})","artists":\[\{"name":"([^"]{1,100})"/g;
-    let m: RegExpExecArray | null;
-    while ((m = trackRegex.exec(html)) !== null) {
-      tracks.push({ title: m[1], artist: m[2] });
-    }
-    if (tracks.length === 0) {
-      const altRegex = /"title":"([^"]{1,120})","subtitle":"([^"]{1,100})"/g;
-      while ((m = altRegex.exec(html)) !== null) {
-        tracks.push({ title: m[1], artist: m[2] });
-      }
-    }
-  } else if (platform === 'apple_music') {
+  if (platform === 'apple_music') {
     const ldJson = html.match(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/);
     if (ldJson?.[1]) {
       try {
@@ -177,9 +273,18 @@ async function fetchHtmlMetaPlaylist(
 }
 
 export async function previewExternalPlaylist(url: string): Promise<ExternalPlaylistPreview> {
+  const spotifyIds = extractSpotifyTrackIds(url);
+  if (spotifyIds.length > 0) {
+    return {
+      platform: 'spotify',
+      name: 'Spotify Import',
+      tracks: spotifyIds.map((spotifyId) => ({ title: '', artist: '', spotifyId })),
+    };
+  }
   const platform = detectPlatform(url);
   if (!platform) throw new Error('Unsupported platform URL');
   if (platform === 'deezer') return fetchDeezerPlaylist(url);
+  if (platform === 'spotify') return fetchSpotifyPlaylist(url);
   if (platform === 'liner') return fetchLinerPlaylist(url);
   return fetchHtmlMetaPlaylist(url, platform);
 }
@@ -199,9 +304,24 @@ export async function runImportJob(
   const failed: Array<{ title: string; artist: string }> = [];
 
   for (let i = 0; i < entries.length; i++) {
+    // Read the next few Spotify links together, then match them one by one.
+    if (i % SPOTIFY_BATCH === 0) {
+      await Promise.all(
+        entries.slice(i, i + SPOTIFY_BATCH).map(async (e, offset) => {
+          if (!e.spotifyId) return;
+          entries[i + offset] = (await fetchSpotifyTrack(e.spotifyId)) ?? {
+            title: `https://open.spotify.com/track/${e.spotifyId}`,
+            artist: '',
+          };
+        })
+      );
+    }
+
     const entry = entries[i];
     const query = `${entry.title} ${entry.artist}`.trim();
-    const results = await searchUnifiedTracks(query, 1, 0);
+    const unresolved = entry.title.startsWith('https://open.spotify.com/track/');
+    // One failed search must not abort the rest of the playlist.
+    const results = unresolved ? [] : await searchUnifiedTracks(query, 1, 0).catch(() => []);
     if (results[0]) {
       await db.insert(playlistItems).values({
         playlistId,

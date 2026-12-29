@@ -79,7 +79,7 @@ Plateformes : `spotify`, `deezer`, `youtube`, `soundcloud`, `apple_music`.
 | Method | Endpoint | Auth | Description |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/import/preview` | Yes | Prévisualise titres d'une URL externe |
-| `POST` | `/import/playlist` | Yes | Lance import asynchrone (`{ url, targetPlaylistId?, name? }`) -> `jobId` |
+| `POST` | `/import/playlist` | Yes | Lance import asynchrone (`{ url, targetPlaylistId?, name? }`, `url` accepte aussi une liste de liens de titres Spotify) -> `jobId` |
 | `GET` | `/import/jobs/:jobId` | Yes | Statut et progression (`matched/total`, non trouvés) |
 
 ---
