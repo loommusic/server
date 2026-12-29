@@ -22,7 +22,9 @@ export interface ExternalPlaylistPreview {
 
 const MAX_IMPORT_TRACKS = 5000;
 const SPOTIFY_PUBLIC_LIMIT = 100;
-const SPOTIFY_BATCH = 5;
+const IMPORT_BATCH = 5;
+// Deezer refuses searches beyond 50 per 5 seconds: stay at 40.
+const IMPORT_BATCH_MS = 625;
 const BROWSER_HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
 
 const ALLOWED_HOSTS: Record<SupportedPlatform, string[]> = {
@@ -137,17 +139,22 @@ async function fetchDeezerPlaylist(url: string): Promise<ExternalPlaylistPreview
 interface SpotifyEmbedEntity {
   name?: string;
   artists?: Array<{ name?: string }>;
-  trackList?: Array<{ title?: string; subtitle?: string }>;
+  trackList?: Array<{ uri?: string; title?: string; subtitle?: string }>;
 }
 
-function parseSpotifyEmbed(html: string): SpotifyEmbedEntity | null {
+interface SpotifyEmbedState {
+  data?: { entity?: SpotifyEmbedEntity };
+  settings?: { session?: { accessToken?: string } };
+}
+
+function parseSpotifyEmbed(html: string): SpotifyEmbedState | null {
   const script = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
   if (!script) return null;
   try {
     const parsed = JSON.parse(script[1]) as {
-      props?: { pageProps?: { state?: { data?: { entity?: SpotifyEmbedEntity } } } };
+      props?: { pageProps?: { state?: SpotifyEmbedState } };
     };
-    return parsed.props?.pageProps?.state?.data?.entity ?? null;
+    return parsed.props?.pageProps?.state ?? null;
   } catch {
     return null;
   }
@@ -168,7 +175,7 @@ async function fetchSpotifyTrack(id: string): Promise<ExternalTrackEntry | null>
         signal: AbortSignal.timeout(10_000),
       });
       if (res.ok) {
-        const entity = parseSpotifyEmbed(await res.text());
+        const entity = parseSpotifyEmbed(await res.text())?.data?.entity;
         if (!entity?.name) return null;
         const artist = (entity.artists ?? []).map((a) => a.name).filter(Boolean).join(', ');
         return { title: entity.name, artist };
@@ -197,6 +204,45 @@ async function fetchSpotifyPlaylistSize(id: string): Promise<number | null> {
   }
 }
 
+/**
+ * Full track list, read with the anonymous token of the public embed page.
+ * This is not an official API: returns null when it is unavailable or incomplete.
+ */
+async function fetchSpotifyPlaylistIds(id: string, token: string): Promise<string[] | null> {
+  const uris: string[] = [];
+  try {
+    while (uris.length < MAX_IMPORT_TRACKS) {
+      const res = await fetch(
+        `https://spclient.wg.spotify.com/playlist/v2/playlist/${id}?from=${uris.length}&length=500`,
+        {
+          headers: {
+            ...BROWSER_HEADERS,
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(10_000),
+        }
+      );
+      if (!res.ok) return null;
+      const page = (await res.json()) as {
+        length?: number;
+        contents?: { items?: Array<{ uri?: string }> };
+      };
+      const items = page.contents?.items ?? [];
+      uris.push(...items.map((item) => item.uri ?? ''));
+      if (uris.length >= (page.length ?? 0)) break;
+      if (items.length === 0) return null;
+    }
+  } catch {
+    return null;
+  }
+  // Skips podcasts and local files, which have no public track page.
+  return uris
+    .map((uri) => uri.match(/^spotify:track:([A-Za-z0-9]{22})$/)?.[1])
+    .filter((trackId): trackId is string => Boolean(trackId))
+    .slice(0, MAX_IMPORT_TRACKS);
+}
+
 async function fetchSpotifyPlaylist(url: string): Promise<ExternalPlaylistPreview> {
   const id = new URL(url.trim()).pathname.match(/\/playlist\/([A-Za-z0-9]{22})/)?.[1];
   if (!id) throw new Error('Invalid Spotify playlist URL');
@@ -205,20 +251,41 @@ async function fetchSpotifyPlaylist(url: string): Promise<ExternalPlaylistPrevie
     headers: BROWSER_HEADERS,
   });
   if (!res.ok) throw new Error('Failed to fetch spotify page');
-  const entity = parseSpotifyEmbed(await res.text());
+  const state = parseSpotifyEmbed(await res.text());
+  const entity = state?.data?.entity;
   if (!entity?.trackList) throw new Error('Could not read this Spotify playlist. Is it public?');
 
-  const tracks = entity.trackList
-    .filter((t) => t.title)
-    .map((t) => ({ title: t.title!, artist: (t.subtitle ?? '').replace(/\u00a0/g, ' ') }));
+  const listed = entity.trackList.length;
+  const trackList = entity.trackList.filter((t) => t.title);
+  const tracks = trackList.map((t) => ({
+    title: t.title!,
+    artist: (t.subtitle ?? '').replace(/\u00a0/g, ' '),
+  }));
 
-  // Spotify's public page never lists more than 100 tracks.
+  // The public page never lists more than 100 tracks: get the rest from the full list.
+  const token = state?.settings?.session?.accessToken;
+  if (listed >= SPOTIFY_PUBLIC_LIMIT && token) {
+    const ids = await fetchSpotifyPlaylistIds(id, token);
+    if (ids?.length) {
+      const known = new Map(
+        trackList.map((t, i) => [t.uri?.split(':')[2], tracks[i]] as const)
+      );
+      return {
+        platform: 'spotify',
+        name: entity.name ?? 'Spotify Import',
+        tracks: ids.map(
+          (spotifyId) => known.get(spotifyId) ?? { title: '', artist: '', spotifyId }
+        ),
+      };
+    }
+  }
+
   let warning: string | undefined;
-  if (entity.trackList.length >= SPOTIFY_PUBLIC_LIMIT) {
+  if (listed >= SPOTIFY_PUBLIC_LIMIT) {
     const size = await fetchSpotifyPlaylistSize(id);
-    if (size === null || size > entity.trackList.length) {
+    if (size === null || size > listed) {
       warning =
-        `Spotify only shares the first ${entity.trackList.length} tracks of a playlist link` +
+        `Spotify only shares the first ${listed} tracks of a playlist link` +
         `${size ? ` (this one has ${size})` : ''}. To import them all, open the playlist in Spotify ` +
         'on a computer, press Ctrl+A then Ctrl+C, and paste here instead of the link.';
     }
@@ -303,43 +370,50 @@ export async function runImportJob(
   let matched = 0;
   const failed: Array<{ title: string; artist: string }> = [];
 
-  for (let i = 0; i < entries.length; i++) {
-    // Read the next few Spotify links together, then match them one by one.
-    if (i % SPOTIFY_BATCH === 0) {
-      await Promise.all(
-        entries.slice(i, i + SPOTIFY_BATCH).map(async (e, offset) => {
-          if (!e.spotifyId) return;
-          entries[i + offset] = (await fetchSpotifyTrack(e.spotifyId)) ?? {
-            title: `https://open.spotify.com/track/${e.spotifyId}`,
-            artist: '',
-          };
-        })
-      );
+  // Tracks are read and matched a few at a time, then saved in playlist order.
+  for (let i = 0; i < entries.length; i += IMPORT_BATCH) {
+    const startedAt = Date.now();
+    const searches = new Map<string, ReturnType<typeof searchUnifiedTracks>>();
+    const batch = await Promise.all(
+      entries.slice(i, i + IMPORT_BATCH).map(async (raw) => {
+        const entry = raw.spotifyId ? await fetchSpotifyTrack(raw.spotifyId) : raw;
+        if (!entry) {
+          const link = `https://open.spotify.com/track/${raw.spotifyId}`;
+          return { entry: { title: link, artist: '' }, track: undefined };
+        }
+        // The same song twice in a batch shares one search, so it is only saved once.
+        const query = `${entry.title} ${entry.artist}`.trim();
+        let search = searches.get(query);
+        if (!search) {
+          // One failed search must not abort the rest of the playlist.
+          search = searchUnifiedTracks(query, 1, 0).catch(() => []);
+          searches.set(query, search);
+        }
+        return { entry, track: (await search)[0] };
+      })
+    );
+
+    for (const { entry, track } of batch) {
+      if (track) {
+        await db.insert(playlistItems).values({
+          playlistId,
+          trackId: track.id,
+          position: matched,
+          addedBy: userId,
+        });
+        matched++;
+      } else {
+        failed.push(entry);
+      }
     }
 
-    const entry = entries[i];
-    const query = `${entry.title} ${entry.artist}`.trim();
-    const unresolved = entry.title.startsWith('https://open.spotify.com/track/');
-    // One failed search must not abort the rest of the playlist.
-    const results = unresolved ? [] : await searchUnifiedTracks(query, 1, 0).catch(() => []);
-    if (results[0]) {
-      await db.insert(playlistItems).values({
-        playlistId,
-        trackId: results[0].id,
-        position: matched,
-        addedBy: userId,
-      });
-      matched++;
-    } else {
-      failed.push(entry);
-    }
+    await db
+      .update(importJobs)
+      .set({ matchedTracks: matched, failedTracks: failed, updatedAt: new Date() })
+      .where(eq(importJobs.id, jobId));
 
-    if (i % 3 === 0 || i === entries.length - 1) {
-      await db
-        .update(importJobs)
-        .set({ matchedTracks: matched, failedTracks: failed, updatedAt: new Date() })
-        .where(eq(importJobs.id, jobId));
-    }
+    const wait = IMPORT_BATCH_MS - (Date.now() - startedAt);
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
   }
 
   await db
